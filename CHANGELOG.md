@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Ignore multiline Makefile variable bodies between `define` and `endef`, including
+  nested definitions, instead of treating their contents as targets or recipes.
+
 ### Added
 
 - SARIF 2.1.0 output (`truthlint report --format sarif`, also `scan --format sarif`) for GitHub code scanning:

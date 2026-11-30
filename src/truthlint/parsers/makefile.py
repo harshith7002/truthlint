@@ -9,6 +9,8 @@ _TARGET = re.compile(r"^([^\s:=#][^:=#]*?)\s*(::?)(?![=])\s*(.*)$")
 _ASSIGN = re.compile(
     r"^\s*(?:export\s+|override\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*(?::{1,3}=|\?=|\+=|!=|=)"
 )
+_DEFINE = re.compile(r"^(?:(?:export|override|private)\s+)*define\s+(?![:?+!=])\S")
+_NESTED_DEFINE = re.compile(r"^define(?:\s|$)")
 
 
 @dataclass
@@ -58,6 +60,7 @@ def parse_makefile(text: str, path: str) -> Makefile:
     mk = Makefile(path)
     lines = text.splitlines()
     current: list[str] = []
+    define_depth = 0
     i = 0
     while i < len(lines):
         raw = lines[i]
@@ -67,6 +70,19 @@ def parse_makefile(text: str, path: str) -> Makefile:
             i += 1
             raw = raw[:-1] + " " + lines[i].strip()
         i += 1
+        # Multiline variables contain arbitrary text, not Makefile structure.
+        # Tab-prefixed define/endef text belongs to the value or to a recipe.
+        if not raw.startswith("\t"):
+            s = raw.strip()
+            directive = _NESTED_DEFINE if define_depth else _DEFINE
+            if directive.match(s):
+                define_depth += 1
+                continue
+            if define_depth and re.fullmatch(r"endef(?:\s+#.*)?", s):
+                define_depth -= 1
+                continue
+        if define_depth:
+            continue
         if raw.startswith("\t"):
             if current:
                 body = raw.lstrip("\t").lstrip("@-+ ")

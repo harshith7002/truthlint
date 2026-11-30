@@ -1,3 +1,5 @@
+import pytest
+
 from truthlint.ignore import IgnoreMatcher, parse_rules
 from truthlint.parsers.dockerfile import image_tag, parse_dockerfile
 from truthlint.parsers.makefile import parse_makefile
@@ -132,6 +134,99 @@ def test_makefile_targets():
     assert mk.has_pattern_rules
     assert mk.defines("missing") is None  # pattern rules make it undecidable
     assert [r.text for r in mk.recipes][:2] == ["pytest", "python setup.py"]
+
+
+@pytest.mark.parametrize(
+    "directive",
+    ["define", "override define", "export define", "override export define", "private define"],
+)
+def test_makefile_define_body_is_not_structure(directive):
+    mk = parse_makefile(
+        f"{directive} BROWSER_PYSCRIPT :=\n"
+        "import webbrowser\n"
+        'webbrowser.open("file://" + "index.html")\n'
+        "fake: missing\n"
+        "\tpython nonexistent.py\n"
+        ".PHONY: fake\n"
+        "%.o: %.c\n"
+        "$(generated): missing\n"
+        "include absent.mk\n"
+        "endef # end variable\n"
+        "docs: source\n"
+        "\t@echo ok\n",
+        "Makefile",
+    )
+    assert mk.targets == {"docs": 11}
+    assert mk.prerequisites == {"docs": [("source", 11)]}
+    assert [(r.target, r.text, r.line) for r in mk.recipes] == [("docs", "echo ok", 12)]
+    assert mk.phony == set()
+    assert mk.includes == []
+    assert not mk.has_pattern_rules
+    assert not mk.has_dynamic_targets
+
+
+def test_makefile_nested_define_and_recipe_directive_text():
+    mk = parse_makefile(
+        "before:\n"
+        "\techo before\n"
+        "  define OUTER\n"
+        "# endef\n"
+        "define INNER +=\n"
+        "inner: missing\n"
+        "endef\n"
+        "\tendef\n"
+        "\tdefine not_a_directive\n"
+        "still_hidden: missing\n"
+        "endef\n"
+        "after:\n"
+        "\tdefine shell_text\n"
+        "\tendef\n",
+        "Makefile",
+    )
+    assert mk.targets == {"before": 1, "after": 12}
+    assert [(r.target, r.text, r.line) for r in mk.recipes] == [
+        ("before", "echo before", 2),
+        ("after", "define shell_text", 13),
+        ("after", "endef", 14),
+    ]
+
+
+@pytest.mark.parametrize("body", ["override define TEXT", "endef#literal"])
+def test_makefile_define_body_directives_require_exact_keywords(body):
+    mk = parse_makefile(
+        f"define OUTER\n{body}\nhidden: missing\nendef\nreal:\n\techo ok\n",
+        "Makefile",
+    )
+    assert mk.targets == {"real": 5}
+    assert [(r.target, r.text, r.line) for r in mk.recipes] == [("real", "echo ok", 6)]
+
+
+def test_makefile_recipe_after_define_keeps_its_target():
+    mk = parse_makefile(
+        "docs:\ndefine CONTENT\n\tvalue\nendef\n\tpython missing.py\n",
+        "Makefile",
+    )
+    assert mk.targets == {"docs": 1}
+    assert [(r.target, r.text, r.line) for r in mk.recipes] == [("docs", "python missing.py", 5)]
+
+
+def test_makefile_define_continuation_and_keyword_assignments():
+    mk = parse_makefile(
+        "define := not a directive\n"
+        "endef := not a directive\n"
+        "# define COMMENTED\n"
+        "export define \\\n"
+        "  CONTENT\n"
+        "hidden: missing\n"
+        "endef\n"
+        "real: first \\\n"
+        "  second\n"
+        "\techo ok\n",
+        "Makefile",
+    )
+    assert mk.targets == {"real": 8}
+    assert mk.prerequisites == {"real": [("first", 8), ("second", 8)]}
+    assert [(r.target, r.text, r.line) for r in mk.recipes] == [("real", "echo ok", 10)]
 
 
 # ------------------------------------------------------------------ source
