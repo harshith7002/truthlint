@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Recognize `tox.toml` as tox configuration, avoiding false TL208 findings for
+  commands in repositories that use tox's native TOML format.
+
 ### Added
 
 - SARIF 2.1.0 output (`truthlint report --format sarif`, also `scan --format sarif`) for GitHub code scanning:

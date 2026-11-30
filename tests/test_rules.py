@@ -1,6 +1,8 @@
 """Each rule gets at least one positive case (finds the problem) and one negative
 case (does not raise a false positive on a consistent repository)."""
 
+import pytest
+
 from conftest import findings_for, rule_ids
 from truthlint.models import Confidence, Severity
 
@@ -191,6 +193,39 @@ def test_tr208_poetry_not_configured(make_repo, run_scan):
         }
     )
     assert "TL208" in rule_ids(run_scan(root))
+
+
+@pytest.mark.parametrize("directory", ["", "package/"])
+@pytest.mark.parametrize(
+    ("config_name", "config_text"),
+    [
+        ("tox.ini", "[tox]\nenvlist = py312\n"),
+        ("tox.toml", 'env_list = ["py312"]\n'),
+        ("pyproject.toml", '[tool.tox]\nenv_list = ["py312"]\n'),
+        ("setup.cfg", "[tox:tox]\nenvlist = py312\n"),
+    ],
+)
+def test_tr208_recognizes_tox_configuration(
+    make_repo, run_scan, directory, config_name, config_text
+):
+    command = "cd package\ntox -e py312" if directory else "tox -e py312"
+    root = make_repo(
+        {
+            directory + config_name: config_text,
+            "README.md": f"```bash\n{command}\n```\n",
+        }
+    )
+
+    assert findings_for(run_scan(root), "TL208") == []
+
+
+@pytest.mark.parametrize("files", [{}, {"other/tox.toml": 'env_list = ["py312"]\n'}])
+def test_tr208_reports_missing_tox_configuration(make_repo, run_scan, files):
+    root = make_repo({**files, "README.md": "```bash\ntox -e py312\n```\n"})
+
+    (finding,) = findings_for(run_scan(root), "TL208")
+    assert "`tox`" in finding.message
+    assert {e.location.path for e in finding.evidence} == {"README.md"}
 
 
 def test_ci_working_directory_and_scripts(make_repo, run_scan):
