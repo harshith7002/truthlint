@@ -93,6 +93,15 @@ def test_placeholders_are_masked():
     assert "<you>" not in " ".join(argv)
 
 
+def test_backtick_substitution_is_masked():
+    (argv,) = split_commands("VAR=`date +%m/%d` make")
+    assert argv == ["make"]
+    (argv,) = split_commands("echo `uname -m`")
+    assert "`" not in " ".join(argv)
+    (argv,) = split_commands('echo "Updated `date +%m/%d`"')
+    assert "`" not in " ".join(argv)
+
+
 # ------------------------------------------------------------------ manifests
 
 

@@ -91,6 +91,7 @@ _PROMPT = re.compile(r"^(?:\([^)]*\)\s*)?(?:[\w.-]+@[\w.-]+(?::[^$#]*)?)?[$%]\s+
 _PLACEHOLDERS = [
     re.compile(r"\$\{\{.*?\}\}"),  # GitHub Actions expressions
     re.compile(r"\$\([^()]*\)"),  # command substitution
+    re.compile(r"`[^`\n]*`"),  # backtick command substitution
     re.compile(r"\{\{.*?\}\}"),  # templating
     re.compile(r"<[A-Za-z][^<>\n]*>"),  # <your-value>
     re.compile(r"(?<=\s)\[[a-z][a-z0-9 _-]*\](?=\s|$)"),  # [optional-arg] in usage lines
