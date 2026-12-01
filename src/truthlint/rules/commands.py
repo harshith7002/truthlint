@@ -499,9 +499,9 @@ class CommandVerifier:
         if base == "tox":
             return self._needs(
                 state,
-                ["tox.ini"],
+                ["tox.ini", "tox.toml"],
                 "tox",
-                "tox.ini (or [tool.tox] / [tox:tox])",
+                "tox.ini / tox.toml (or [tool.tox] / [tox:tox])",
                 alt_check=self._tox_alt,
             )
         if base == "nox":
