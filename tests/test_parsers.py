@@ -1,3 +1,5 @@
+import warnings
+
 from truthlint.ignore import IgnoreMatcher, parse_rules
 from truthlint.parsers.dockerfile import image_tag, parse_dockerfile
 from truthlint.parsers.makefile import parse_makefile
@@ -156,6 +158,15 @@ def test_python_analysis():
     assert refs["APP_DB_URL"] == (True, False)
     assert refs["APP_DEBUG"] == (False, True)
     assert "main" in info.names
+
+
+def test_python_analysis_does_not_emit_warnings_from_scanned_source():
+    with warnings.catch_warnings(record=True) as emitted:
+        warnings.simplefilter("always")
+        info = analyze_python(r'pattern = "\["' + "\nimport pathlib\n", "sample.py")
+    assert not emitted
+    assert info.syntax_error is None
+    assert [item.full for item in info.imports] == ["pathlib"]
 
 
 def test_python_syntax_error_is_reported_not_raised():

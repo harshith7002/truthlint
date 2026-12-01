@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows
   one result per finding with the other side of the contradiction as related locations, rule metadata
   linking to the rule docs, and stable fingerprints. Validated against the official OASIS schema in tests.
 
+### Fixed
+
+- Keep Python parser warnings from scanned files out of scan output while preserving syntax errors.
+
 ## [0.1.0] - 2026-11-11
 
 ### Added

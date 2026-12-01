@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import re
+import warnings
 from dataclasses import dataclass, field
 
 PY_EXT = (".py", ".pyi")
@@ -314,7 +315,11 @@ def _base_name(node: ast.AST) -> str:
 def analyze_python(text: str, path: str) -> PyFileInfo:
     info = PyFileInfo(path)
     try:
-        tree = ast.parse(text, filename=path)
+        with warnings.catch_warnings():
+            # Ignore diagnostics emitted for the scanned source, not for truthlint.
+            warnings.simplefilter("ignore", SyntaxWarning)
+            warnings.simplefilter("ignore", DeprecationWarning)  # invalid escapes on Python 3.11
+            tree = ast.parse(text, filename=path)
     except (SyntaxError, ValueError) as exc:
         info.syntax_error = f"{type(exc).__name__}: {getattr(exc, 'msg', exc)}"
         return info
