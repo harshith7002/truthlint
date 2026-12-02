@@ -348,6 +348,19 @@ def test_tr301_links_and_anchors(make_repo, run_scan):
     assert case_fix.fix.edits and "docs/guide.md" in case_fix.fix.edits[0].new
 
 
+def test_tr301_preserves_underscores_in_heading_links(make_repo, run_scan):
+    root = make_repo(
+        {
+            "README.md": (
+                "# Demo\n\n[Valid](#the-send_pii-option) [Broken](#the-sendpii-option)\n\n"
+                "## The `send_pii` option\n"
+            ),
+        }
+    )
+    (broken,) = findings_for(run_scan(root), "TL301")
+    assert "`#the-sendpii-option`" in broken.message
+
+
 def test_tr302_paths_and_tr303_tree(make_repo, run_scan):
     root = make_repo(
         {

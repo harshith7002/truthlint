@@ -6,6 +6,10 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
+
+_INLINE_MARKDOWN = MarkdownIt("js-default")
 _FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})\s*([^\s`{]*)")
 _HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)\s*$")
@@ -83,16 +87,30 @@ class MarkdownDoc:
         return [h.text for h in stack]
 
 
+def _inline_text(tokens: list[Token]) -> str:
+    parts = []
+    for token in tokens:
+        if token.children:
+            parts.append(_inline_text(token.children))
+        elif token.type in {"softbreak", "hardbreak"}:
+            parts.append("\n")
+        else:
+            parts.append(token.content)
+    return "".join(parts)
+
+
 def strip_markdown(text: str) -> str:
-    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    return re.sub(r"[*_`~]", "", text)
+    return _inline_text(_INLINE_MARKDOWN.parseInline(text)[0].children or [])
 
 
 def slugify(text: str) -> str:
     """GitHub-compatible heading anchor."""
-    text = strip_markdown(text).strip().lower()
+    return _slug_from_text(strip_markdown(text))
+
+
+def _slug_from_text(text: str) -> str:
     out = []
-    for ch in text:
+    for ch in text.strip().lower():
         cat = unicodedata.category(ch)
         if ch in " -":
             out.append("-")
@@ -113,7 +131,7 @@ def parse_markdown(text: str, path: str) -> MarkdownDoc:
     def add_heading(level: int, raw: str, lineno: int) -> None:
         nonlocal current_heading
         txt = strip_markdown(raw).strip()
-        base = slugify(raw)
+        base = _slug_from_text(txt)
         count = slug_counts.get(base, 0)
         slug_counts[base] = count + 1
         slug = base if count == 0 else f"{base}-{count}"

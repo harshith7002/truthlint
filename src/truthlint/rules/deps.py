@@ -139,6 +139,7 @@ DIST_TO_IMPORTS: dict[str, list[str]] = {
     "pyobjc": ["objc", "Foundation", "AppKit"],
     "matplotlib": ["matplotlib", "mpl_toolkits"],
     "markdown": ["markdown"],
+    "markdown-it-py": ["markdown_it"],
     "jinja2": ["jinja2"],
     "scipy": ["scipy"],
     "lxml": ["lxml"],

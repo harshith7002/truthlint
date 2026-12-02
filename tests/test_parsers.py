@@ -51,9 +51,22 @@ def test_links_inside_code_are_ignored():
     assert doc.links == []
 
 
-def test_slugify_matches_github():
-    assert slugify("Getting Started!") == "getting-started"
-    assert slugify("API `v2` — Reference") == "api-v2--reference"
+@pytest.mark.parametrize(
+    ("heading", "slug"),
+    [
+        ("Getting Started!", "getting-started"),
+        ("API `v2` — Reference", "api-v2--reference"),
+        (
+            "Migrating from `send_default_pii` to `data_collection`",
+            "migrating-from-send_default_pii-to-data_collection",
+        ),
+        ("user_name and __default_mode__", "user_name-and-default_mode"),
+        ("_Use `_send_pii_`_", "use-_send_pii_"),
+        (r"\_send_pii\_", "_send_pii_"),
+    ],
+)
+def test_slugify_matches_github(heading, slug):
+    assert slugify(heading) == slug
 
 
 # ------------------------------------------------------------------ shell
