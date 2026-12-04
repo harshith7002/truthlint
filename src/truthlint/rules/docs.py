@@ -127,6 +127,10 @@ def _html_anchors(doc: MarkdownDoc) -> set[str]:
     for line in doc.lines:
         for m in re.finditer(r"""<a\s+[^>]*(?:name|id)\s*=\s*["']([^"']+)["']""", line, re.I):
             out.add(m.group(1).lower())
+    for _, line in doc.prose:
+        m = re.match(r"^\s*\(([A-Za-z0-9_.:-]+)\)=\s*$", line)
+        if m:
+            out.add(m.group(1).lower())
     return out
 
 
@@ -153,6 +157,7 @@ class DocReferenceCheck(Check):
                 if (
                     anchor
                     and anchor.lower() not in anchors
+                    and anchor.lower() != "readme"
                     and not anchor.startswith(("L", "user-content-"))
                 ):
                     key = f"anchor|{doc.path}|{anchor}"

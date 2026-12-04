@@ -54,6 +54,13 @@ def test_links_inside_code_are_ignored():
 def test_slugify_matches_github():
     assert slugify("Getting Started!") == "getting-started"
     assert slugify("API `v2` — Reference") == "api-v2--reference"
+    assert (
+        slugify("Migrating from `send_default_pii` to `data_collection`")
+        == "migrating-from-send_default_pii-to-data_collection"
+    )
+    assert slugify("The `send_pii` option") == "the-send_pii-option"
+    assert slugify("_italic_ and __bold__") == "italic-and-bold"
+    assert slugify("`__init__`") == "__init__"
 
 
 # ------------------------------------------------------------------ shell
@@ -265,6 +272,12 @@ def test_python_analysis():
 def test_python_syntax_error_is_reported_not_raised():
     info = analyze_python("def broken(:\n", "x.py")
     assert info.syntax_error
+
+
+def test_analyze_python_suppresses_syntax_warning(recwarn):
+    info = analyze_python('pattern = r"ok"\nbad = "\\["\n', "x.py")
+    assert info.syntax_error is None
+    assert not [w for w in recwarn if issubclass(w.category, SyntaxWarning)]
 
 
 def test_js_analysis():

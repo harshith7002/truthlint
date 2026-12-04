@@ -342,6 +342,7 @@ class CommandVerifier:
     def resolve(self, path: str, state: ShellState) -> str | None:
         if (
             state.cwd is None
+            or has_placeholder(path)
             or path.startswith(("/", "~", "$"))
             or re.match(r"^[A-Za-z]:[\\/]", path)
         ):
@@ -414,16 +415,18 @@ class CommandVerifier:
                     services[rel] = set(cf.services)
             if not files and found:
                 break
-        # docker compose merges docker-compose.override.yml automatically
+        # docker compose merges compose.override.yml / docker-compose.override.yml automatically
         if not files and found:
-            override = (
-                normalize(posixpath.join(cwd, "docker-compose.override.yml"))
-                if cwd
-                else "docker-compose.override.yml"
-            )
-            for cf in self.ctx.compose_files:
-                if cf.path == override:
-                    services[override] = set(cf.services)
+            for ov_name in (
+                "compose.override.yaml",
+                "compose.override.yml",
+                "docker-compose.override.yml",
+                "docker-compose.override.yaml",
+            ):
+                override = normalize(posixpath.join(cwd, ov_name)) if cwd else ov_name
+                for cf in self.ctx.compose_files:
+                    if cf.path == override:
+                        services[override] = set(cf.services)
         return (found, services) if found else None
 
     # ---------------------------------------------------------------- dispatch
@@ -936,7 +939,8 @@ class CommandVerifier:
         is_install = (
             (pm == "npm" and sub in ("install", "i", "ci") and len(pos) == 1)
             or (pm == "yarn" and sub in ("", "install") and len(pos) <= 1)
-            or (pm in ("pnpm", "bun") and sub in ("install", "i") and len(pos) == 1)
+            or (pm == "pnpm" and sub in ("install", "i") and len(pos) == 1)
+            or (pm == "bun" and sub in ("install", "i", "ci") and len(pos) == 1)
         )
         if is_install:
             if state.cwd is None:
@@ -1115,6 +1119,8 @@ class CommandVerifier:
             return _unv("unknown working directory")
         mk: Makefile | None
         if mk_file:
+            if has_placeholder(mk_file):
+                return _unv("Makefile path contains placeholders")
             rel = normalize(posixpath.join(d, mk_file)) if d else normalize(mk_file)
             mk = next((m for m in self.ctx.makefiles if m.path == rel), None)
             if mk is None:

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 _FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})\s*([^\s`{]*)")
 _HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
+_ATTR_ID = re.compile(r"\s*\{#([A-Za-z0-9_:-]+)\}\s*$")
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)\s*$")
 _INLINE_CODE = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 _LINK = re.compile(
@@ -83,9 +84,21 @@ class MarkdownDoc:
         return [h.text for h in stack]
 
 
+def _strip_emphasis(text: str) -> str:
+    text = re.sub(r"[*~]", "", text)
+    return re.sub(r"(?<!\w)(_+)(.+?)\1(?!\w)", r"\2", text)
+
+
 def strip_markdown(text: str) -> str:
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    return re.sub(r"[*_`~]", "", text)
+    parts: list[str] = []
+    pos = 0
+    for m in _INLINE_CODE.finditer(text):
+        parts.append(_strip_emphasis(text[pos : m.start()]))
+        parts.append(m.group(2))
+        pos = m.end()
+    parts.append(_strip_emphasis(text[pos:]))
+    return "".join(parts).replace("`", "")
 
 
 def slugify(text: str) -> str:
@@ -112,8 +125,11 @@ def parse_markdown(text: str, path: str) -> MarkdownDoc:
 
     def add_heading(level: int, raw: str, lineno: int) -> None:
         nonlocal current_heading
-        txt = strip_markdown(raw).strip()
-        base = slugify(raw)
+        attr_m = _ATTR_ID.search(raw)
+        custom_id = attr_m.group(1).lower() if attr_m else None
+        clean_raw = raw[: attr_m.start()] if attr_m else raw
+        txt = strip_markdown(clean_raw).strip()
+        base = custom_id or slugify(clean_raw)
         count = slug_counts.get(base, 0)
         slug_counts[base] = count + 1
         slug = base if count == 0 else f"{base}-{count}"

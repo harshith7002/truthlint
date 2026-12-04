@@ -6,7 +6,7 @@ import re
 import shlex
 from dataclasses import dataclass
 
-PLACEHOLDER = "__TRACE_PLACEHOLDER__"
+PLACEHOLDER = "__TRUTHLINT_PLACEHOLDER__"
 
 SHELL_LANGS = {
     "bash",

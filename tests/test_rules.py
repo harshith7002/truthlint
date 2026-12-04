@@ -563,3 +563,49 @@ def test_config_disable_and_exclude(make_repo, run_scan):
 def test_finding_ids_are_stable(make_repo, run_scan):
     root = make_repo({"Makefile": "a:\n\ttrue\n", "README.md": "```bash\nmake nope\n```\n"})
     assert [f.id for f in run_scan(root).findings] == [f.id for f in run_scan(root).findings]
+
+
+def test_tr301_underscore_myst_attr_and_readme_anchors(make_repo, run_scan):
+    root = make_repo(
+        {
+            "README.md": "# Demo\n\nSee [the option](#the-send_pii-option).\n\n## The `send_pii` option\n",
+            "docs/guide.md": (
+                "# Guide\n\n"
+                "See [below](#my-label) and [top](#readme).\n\n"
+                "(my-label)=\n"
+                "## Some section {#custom-id}\n"
+                "Link to [custom](#custom-id).\n"
+            ),
+        }
+    )
+    assert findings_for(run_scan(root, deep=True), "TL301") == []
+
+
+def test_tr203_make_placeholder_variables(make_repo, run_scan):
+    root = make_repo(
+        {
+            "Makefile": (
+                "BUILDDIR = _build\n"
+                "pdf:\n\tmake -C $(BUILDDIR)/latex all-pdf\n"
+                "help:\n\tmake -f $(MAKEFILE_LIST) all\n"
+                "all:\n\ttrue\n"
+            ),
+        }
+    )
+    found = run_scan(root).findings
+    assert findings_for(run_scan(root), "TL203") == []
+    assert all("PLACEHOLDER" not in f.message for f in found)
+
+
+def test_bun_ci_and_compose_override(make_repo, run_scan):
+    root = make_repo(
+        {
+            "package.json": '{"name":"x","scripts":{"dev":"vite"}}',
+            "compose.yaml": "services:\n  web:\n    image: nginx\n",
+            "compose.override.yaml": "services:\n  playwright:\n    image: mcr.microsoft.com/playwright\n",
+            "README.md": "# X\n\n```bash\nbun ci\ndocker compose run playwright\n```\n",
+        }
+    )
+    result = run_scan(root)
+    assert findings_for(result, "TL201") == []
+    assert findings_for(result, "TL205") == []
