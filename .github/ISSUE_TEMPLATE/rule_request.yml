@@ -1,0 +1,65 @@
+name: Rule request
+description: Propose a new contradiction truthlint should detect
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        truthlint is used as a CI gate, so precision beats recall. A good rule request shows two files that disagree, why that hurts, and how the disagreement can be proven **without executing anything**.
+  - type: textarea
+    id: contradiction
+    attributes:
+      label: Which files disagree?
+      description: Name both sides, e.g. "`go.mod` declares `go 1.22` but the Dockerfile builds with `golang:1.21`".
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: How does it hurt developers?
+      description: What breaks, and for whom (new contributors, CI, deployments...)?
+    validations:
+      required: true
+  - type: textarea
+    id: positive
+    attributes:
+      label: Example that SHOULD be reported
+      description: The smallest set of files (or a public repository link) where the rule should fire.
+    validations:
+      required: true
+  - type: textarea
+    id: negative
+    attributes:
+      label: Similar example that should NOT be reported
+      description: A consistent setup that looks alike. Every rule needs a negative test.
+    validations:
+      required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: How can it be verified statically?
+      description: Which parser(s) would provide the evidence? What should happen when the files are ambiguous (report "unverified" or nothing, never "broken")?
+  - type: dropdown
+    id: family
+    attributes:
+      label: Rule family
+      description: See docs/architecture.md, "Writing a new rule".
+      options:
+        - TL1xx runtime versions
+        - TL2xx documented commands
+        - TL3xx documentation
+        - TL4xx environment variables
+        - TL5xx dependencies
+        - TL6xx containers
+        - TL7xx CI
+        - TL8xx build metadata
+        - TL9xx onboarding
+        - Not sure
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you like to implement it?
+      options:
+        - "Yes"
+        - "Maybe, with guidance"
+        - "No"
