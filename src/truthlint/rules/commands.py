@@ -281,6 +281,7 @@ class Problem:
     extra: list[Evidence] = field(default_factory=list)
     replacement: tuple[str, str] | None = None  # (old, new) within the source line
     severity: Severity | None = None
+    missing_path: str | None = None
 
 
 @dataclass
@@ -385,7 +386,12 @@ class CommandVerifier:
             fix = f"Did you mean `{rel_sugg}`? It exists in the repository."
             replacement = (path, rel_sugg)
         return Problem(
-            TL203, f"{what} `{rel}` does not exist", fix, f"missing|{rel}", replacement=replacement
+            TL203,
+            f"{what} `{rel}` does not exist",
+            fix,
+            f"missing|{rel}",
+            replacement=replacement,
+            missing_path=path,
         )
 
     def package_at(self, d: str | None) -> PackageJson | None:
@@ -430,6 +436,13 @@ class CommandVerifier:
         return (found, services) if found else None
 
     # ---------------------------------------------------------------- dispatch
+    def verify_command(self, command: Command, state: ShellState, origin: str) -> Verdict:
+        verdict = self.verify(command.argv, state, origin)
+        problem = verdict.problem
+        if problem and problem.rule is TL203 and problem.missing_path in command.guarded_paths:
+            return _unv(f"the command depends on an existence check for `{problem.missing_path}`")
+        return verdict
+
     def verify(self, argv: list[str], state: ShellState, origin: str = "docs") -> Verdict:
         if not argv:
             return _unv("empty command")
@@ -1501,7 +1514,7 @@ class DocCommandCheck(Check):
         state: ShellState,
         path: str,
     ) -> Iterator[Finding]:
-        verdict = verifier.verify(cmd.argv, state, "docs")
+        verdict = verifier.verify_command(cmd, state, "docs")
         rec = StepRecord(path, cmd.line, " ".join(cmd.argv), verdict)
         if verdict.problem:
             f = problem_to_finding(ctx, verdict.problem, path, cmd.line, " ".join(cmd.argv), "docs")
@@ -1564,7 +1577,7 @@ class CICommandCheck(Check):
                         "${{" in a or PLACEHOLDER in a for a in cmd.argv[:2]
                     ):
                         continue
-                    verdict = verifier.verify(cmd.argv, state, "ci")
+                    verdict = verifier.verify_command(cmd, state, "ci")
                     if verdict.problem:
                         yield problem_to_finding(
                             ctx,
@@ -1611,7 +1624,7 @@ class ScriptCommandCheck(Check):
                             "python3",
                         )
                     ) or (cmd.argv and cmd.argv[0].startswith("./")):
-                        verdict = verifier.verify(cmd.argv, state, "script")
+                        verdict = verifier.verify_command(cmd, state, "script")
                         if verdict.problem and verdict.problem.rule in (TL201, TL202, TL203):
                             yield problem_to_finding(
                                 ctx, verdict.problem, pkg.path, line, " ".join(cmd.argv), "script"
@@ -1644,7 +1657,7 @@ class ScriptCommandCheck(Check):
                         "pip",
                         "pip3",
                     ) or cmd.argv[0].startswith("./"):
-                        verdict = verifier.verify(cmd.argv, state, "make")
+                        verdict = verifier.verify_command(cmd, state, "make")
                         if verdict.problem and verdict.problem.rule in (TL201, TL202, TL203, TL205):
                             yield problem_to_finding(
                                 ctx,

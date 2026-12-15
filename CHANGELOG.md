@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- TL203 treats paths protected by a matching shell existence check as unverified.
 - TL101 respects Ruff and mypy's minimum Python targets. Tool-target findings are now low severity.
 - Backtick command substitution is masked like `$(...)`, so its contents are no longer parsed as a command (false missing-executable finding).
 - Recognize `tox.toml` as tox configuration, avoiding false TL208 findings for commands in repositories that use tox's native TOML format.

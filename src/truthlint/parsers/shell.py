@@ -98,6 +98,9 @@ _PLACEHOLDERS = [
 ]
 _SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", ";;", "|&"}
 _REDIRECTS = {">", ">>", "<", "<<", ">&", "&>", "<&", ">|", "<<<"}
+_PUNCTUATION = ";&|<>()"
+# shlex strips quotes, so compare its separators to the unquoted operators before using guards.
+_OPERATORS = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|#.*|([;&|<>()]+)""")
 _WRAPPERS = {"sudo", "time", "exec", "nohup", "command", "builtin", "noglob"}
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -107,6 +110,7 @@ class Command:
     argv: list[str]
     raw: str
     line: int
+    guarded_paths: tuple[str, ...] = ()
 
 
 def substitute_placeholders(text: str) -> str:
@@ -117,15 +121,20 @@ def substitute_placeholders(text: str) -> str:
 
 def split_commands(text: str) -> list[list[str]]:
     """Split one logical shell line into simple commands (argv lists)."""
-    text = substitute_placeholders(text)
-    lex = shlex.shlex(text, posix=True, punctuation_chars=";&|<>()")
+    parts = _command_parts(substitute_placeholders(text))
+    return [argv for words, _ in parts if (argv := normalize_argv(words))]
+
+
+def _command_parts(text: str) -> list[tuple[list[str], str]]:
+    """Split a shell line while retaining the operator after each command."""
+    lex = shlex.shlex(text, posix=True, punctuation_chars=_PUNCTUATION)
     lex.whitespace_split = True
     lex.commenters = "#"
     try:
         tokens = list(lex)
     except ValueError:
         return []
-    commands: list[list[str]] = []
+    parts: list[tuple[list[str], str]] = []
     current: list[str] = []
     skip_next = False
     for tok in tokens:
@@ -133,8 +142,7 @@ def split_commands(text: str) -> list[list[str]]:
             skip_next = False
             continue
         if tok in _SEPARATORS:
-            if current:
-                commands.append(current)
+            parts.append((current, tok))
             current = []
             continue
         if tok in _REDIRECTS or (tok and set(tok) <= set("<>&|") and tok not in _SEPARATORS):
@@ -144,8 +152,42 @@ def split_commands(text: str) -> list[list[str]]:
             continue
         current.append(tok)
     if current:
-        commands.append(current)
-    return [c for c in (normalize_argv(c) for c in commands) if c]
+        parts.append((current, ""))
+    return parts
+
+
+def _existence_test(words: list[str]) -> str | None:
+    match words:
+        case ["test", flag, path] | ["[", flag, path, "]"] | ["[[", flag, path, "]]"]:
+            if flag in ("-e", "-f", "-d") and path and not has_placeholder(path):
+                return path
+    return None
+
+
+def _commands_on_line(text: str, line: int) -> list[Command]:
+    masked = substitute_placeholders(text)
+    parts = _command_parts(masked)
+    operators = [op for _, op in parts if op]
+    track_guards = "&&" in operators and operators == [
+        match[1] for match in _OPERATORS.finditer(masked) if match[1] in _SEPARATORS
+    ]
+    guarded: list[str] = []
+    result: list[Command] = []
+    ambiguous = False
+    for words, after in parts:
+        argv = normalize_argv(words)
+        if argv:
+            result.append(Command(argv, text, line, tuple(guarded)))
+        if not track_guards or after != "&&":
+            guarded.clear()
+            # A test to the right of || may be skipped even if a later && command runs.
+            ambiguous = after not in (";", ";;", "&")
+            continue
+        if argv and argv[0] in ("cd", "pushd", "popd", ".", "source", "eval"):
+            guarded.clear()
+        if not ambiguous and (path := _existence_test(words)) is not None:
+            guarded.append(path)
+    return result
 
 
 def normalize_argv(argv: list[str]) -> list[str]:
@@ -215,8 +257,7 @@ def commands_from_block(lines: list[str], start_line: int, lang: str) -> list[Co
                 continue
         if any(ch in s for ch in "├└│"):
             continue
-        for argv in split_commands(s):
-            result.append(Command(argv, s, lineno))
+        result.extend(_commands_on_line(s, lineno))
     return result
 
 
@@ -227,8 +268,7 @@ def commands_from_script(text: str, start_line: int = 1) -> list[Command]:
         s = line.strip()
         if not s or s.startswith("#"):
             continue
-        for argv in split_commands(s):
-            result.append(Command(argv, s, lineno))
+        result.extend(_commands_on_line(s, lineno))
     return result
 
 

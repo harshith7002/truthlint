@@ -202,6 +202,63 @@ def test_tr203_missing_script_and_close_match(make_repo, run_scan):
     assert "scripts/seed.py" in f.fix.summary
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "test -f scripts/setup.sh && bash scripts/setup.sh || true",
+        "[ -f scripts/setup.sh ] && bash scripts/setup.sh",
+        "[[ -e 'scripts/setup demo.sh' ]] && bash 'scripts/setup demo.sh'",
+        "test -d optional && cd optional",
+        "test -f scripts/setup.sh && echo preparing && bash scripts/setup.sh",
+        "test -f scripts/setup.sh && \\\n  bash scripts/setup.sh",
+    ],
+)
+def test_tl203_guarded_ci_path_is_unverified(make_repo, run_scan, command):
+    root = make_repo(
+        {
+            ".github/workflows/test.yml": (
+                "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - run: |\n"
+                + "".join(f"          {line}\n" for line in command.splitlines())
+            ),
+        }
+    )
+    assert findings_for(run_scan(root), "TL203") == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bash scripts/setup.sh",
+        "test -f scripts/other.sh && bash scripts/setup.sh",
+        "test -f scripts/setup.sh || bash scripts/setup.sh",
+        "echo fallback || test -f scripts/setup.sh && bash scripts/setup.sh",
+        "test -f scripts/setup.sh; bash scripts/setup.sh",
+        "test -f scripts/setup.sh\nbash scripts/setup.sh",
+        "! test -f scripts/setup.sh && bash scripts/setup.sh",
+        "test -f scripts/setup.sh && cd sub && bash scripts/setup.sh",
+    ],
+)
+def test_tl203_guard_does_not_hide_unrelated_missing_path(make_repo, run_scan, command):
+    root = make_repo({"README.md": f"```bash\n{command}\n```\n", "sub/file.txt": ""})
+    (missing,) = findings_for(run_scan(root), "TL203")
+    assert "scripts/setup.sh" in missing.message
+
+
+def test_tl203_guarded_documented_command_is_unverified(make_repo, run_scan):
+    root = make_repo(
+        {
+            "README.md": (
+                "# Setup\n\n```bash\ntest -f scripts/setup.sh && bash scripts/setup.sh\n```\n"
+            ),
+        }
+    )
+    result = run_scan(root)
+    assert findings_for(result, "TL203") == []
+    (step,) = [step for step in result.onboarding.steps if step.command == "bash scripts/setup.sh"]
+    assert step.status == "unverified"
+
+
 def test_commands_created_by_earlier_steps_are_not_missing(make_repo, run_scan):
     root = make_repo(
         {
