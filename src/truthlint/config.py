@@ -53,5 +53,10 @@ def load_config(root: Path) -> tuple[TraceConfig, str | None, str | None]:
         try:
             return TraceConfig.model_validate(section), path.name, None
         except ValidationError as exc:
-            return TraceConfig(), path.name, f"invalid configuration: {exc.errors()[0]['msg']}"
+            err = exc.errors()[0]
+            key = ".".join(str(part) for part in err["loc"])
+            error_message = err["msg"]
+            invalid_value = err["input"]
+            message = f"invalid configuration: {key}: {error_message} (got {invalid_value!r})"
+            return TraceConfig(), path.name, message
     return TraceConfig(), None, None
