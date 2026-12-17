@@ -192,8 +192,9 @@ max_file_size = 500_000
 max_files = 10_000
 ```
 
-In `pyproject.toml`, put the options under `[tool.truthlint]`. This table also works in
-`.truthlint.toml`, where it takes precedence over top-level options:
+In `pyproject.toml`, put the options under `[tool.truthlint]`. You can also use this table in
+`.truthlint.toml`. If the table is present, Truthlint ignores all top-level options in that file,
+even those missing from the table.
 
 ```toml
 [tool.truthlint]
