@@ -181,15 +181,36 @@ Exit codes: `0` success · `1` a `--fail-under` / `--fail-on` gate tripped · `2
 
 ## Configuration
 
-Add a `[tool.truthlint]` table to `pyproject.toml` or create `.truthlint.toml`:
+Truthlint looks for `.truthlint.toml` in the repository root first. If that file is absent,
+it reads `[tool.truthlint]` from `pyproject.toml`. Settings from the two files are never merged.
+
+For example, to skip a rule and limit the size and number of files scanned, create `.truthlint.toml`:
+
+```toml
+disable = ["TL403"]
+max_file_size = 500_000
+max_files = 10_000
+```
+
+In `pyproject.toml`, put the options under `[tool.truthlint]`. This table also works in
+`.truthlint.toml`, where it takes precedence over top-level options:
 
 ```toml
 [tool.truthlint]
-exclude = ["examples/**", "vendor/"]   # gitignore syntax, on top of .gitignore
-disable = ["TL402"]                     # rule IDs to skip
-ignore_env = ["MY_CI_ONLY_VAR"]         # env vars that never need documenting
-min_severity = "low"                    # hide findings below this severity
+exclude = ["examples/**", "vendor/"]
+disable = ["TL402"]
+ignore_env = ["MY_CI_ONLY_VAR"]
+min_severity = "low"
 ```
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `exclude` | `[]` | Skip paths matching these gitignore patterns in addition to `.gitignore`. |
+| `disable` | `[]` | Skip the listed rule IDs. |
+| `ignore_env` | `[]` | Ignore these environment variables when checking documentation. |
+| `min_severity` | `"info"` | Hide findings below this severity (`info`, `low`, `medium`, `high`, `critical`). |
+| `max_file_size` | `1_000_000` | Skip files larger than this many bytes. |
+| `max_files` | `50_000` | Stop collecting files after this many files. |
 
 Suppress a single finding inline with a comment on the same line (or a comment line directly above):
 
