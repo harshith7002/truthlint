@@ -270,6 +270,43 @@ def test_commands_created_by_earlier_steps_are_not_missing(make_repo, run_scan):
     assert not [f for f in result.findings if f.rule_id.startswith("TL2")]
 
 
+def test_tl204_documented_project_cli_is_missing(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": '[project]\nname = "demo"\nversion = "1.0"\n',
+            "README.md": "```bash\ndemo --help\n```\n",
+        }
+    )
+    (missing,) = findings_for(run_scan(root), "TL204")
+    assert missing.evidence[0].location.path == "README.md"
+    assert missing.evidence[0].location.line == 2
+
+
+def test_tl204_documented_project_cli_is_declared(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": (
+                '[project]\nname = "demo"\nversion = "1.0"\n[project.scripts]\ndemo = "demo:main"\n'
+            ),
+            "README.md": "```bash\ndemo --help\n```\n",
+        }
+    )
+    assert findings_for(run_scan(root), "TL204") == []
+
+
+def test_tl204_ignores_project_cli_in_ci(make_repo, run_scan):
+    root = make_repo(
+        {
+            "pyproject.toml": '[project]\nname = "demo"\nversion = "1.0"\n',
+            ".github/workflows/test.yml": (
+                "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - run: demo --help\n"
+            ),
+        }
+    )
+    assert findings_for(run_scan(root), "TL204") == []
+
+
 def test_tr205_compose_service(make_repo, run_scan):
     root = make_repo(
         {
