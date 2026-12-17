@@ -13,8 +13,6 @@ Issues are labelled by difficulty:
 | `medium` | A new rule, output format or parser change. Read [docs/architecture.md](docs/architecture.md) first. |
 | `advanced` | Touches several modules and needs design decisions. Explain your approach in the issue before writing code. |
 
-Issues prepared for the Elite Coders program also carry the `elite-coders-2027` label.
-
 Before you start, comment on the issue to say you are working on it, so two people don't do the same work.
 If you want to do something that has no issue yet, open one first using the templates:
 
