@@ -56,7 +56,7 @@ You need Python 3.11 or newer and git.
 
 ## Running tests and checks
 
-CI runs these on every pull request (tests on Linux, Windows and macOS with Python 3.11, 3.12 and 3.13).
+CI runs these on every pull request (tests on Linux and Windows with Python 3.11, 3.12 and 3.13).
 Run them locally before pushing:
 
 ```bash
