@@ -4,7 +4,7 @@ case (does not raise a false positive on a consistent repository)."""
 import pytest
 
 from conftest import findings_for, rule_ids
-from truthlint.models import Confidence, Severity
+from truthlint.models import Category, Confidence, Severity
 
 PYPROJECT = """
 [project]
@@ -165,6 +165,305 @@ def test_tr103_container_drift(make_repo, run_scan):
     )
     (f,) = findings_for(run_scan(root), "TL103")
     assert "3.12" in f.message and "3.10" in f.message
+
+
+def test_tl105_docker_and_ci(make_repo, run_scan):
+    root = make_repo(
+        {
+            "go.mod": "module example.com/demo\n\n// Minimum version\ngo 1.22.3 // required\n",
+            "Dockerfile": "ARG GO_VERSION=1.21\nFROM golang:${GO_VERSION}-alpine AS build\n",
+            ".github/workflows/ci.yml": """
+            on: push
+            jobs:
+              test:
+                runs-on: ubuntu-latest
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: "1.22.2"
+            """,
+        }
+    )
+    findings = findings_for(run_scan(root, deep=False), "TL105")
+    assert len(findings) == 2
+    expected_locations = {("Dockerfile", 2), (".github/workflows/ci.yml", 8)}
+    for f in findings:
+        assert f.severity == Severity.HIGH
+        assert f.category == Category.RUNTIME
+        assert f.confidence == Confidence.HIGH
+        locations = {(e.location.path, e.location.line) for e in f.evidence}
+        assert ("go.mod", 4) in locations
+        expected_locations -= locations
+        assert "1.22.3" in f.fix.summary
+    assert not expected_locations
+
+
+@pytest.mark.parametrize(
+    ("minimum", "docker_tag", "ci_version", "expected"),
+    [
+        ("1.22", "1.21", "1.21.x", 2),
+        ("1.22.3", "1.22.2-bookworm", "1.22.2", 2),
+        ("1.22.3", "1.22.3", "1.22.3", 0),
+        ("1.22", "1.22", "1.22.0", 0),
+        ("1.22", "1.23", "1.23.1", 0),
+        ("1.22.3", "1.22-alpine", "1.22.x", 0),
+        ("1.22", "latest", "stable", 0),
+        ("1.22", "${GO_VERSION}", "${{ inputs.go-version }}", 0),
+        ("1.22", "1.21invalid", "1.21 || 1.22", 0),
+        ("1.22", "1.21rc1", "^1.21", 0),
+    ],
+)
+def test_tl105_compares_only_known_versions(
+    make_repo, run_scan, minimum, docker_tag, ci_version, expected
+):
+    root = make_repo(
+        {
+            "go.mod": f"module example.com/demo\ngo {minimum}\n",
+            "Dockerfile": f"FROM docker.io/library/golang:{docker_tag}\n",
+            ".github/workflows/ci.yml": f"""
+            jobs:
+              test:
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: "{ci_version}"
+            """,
+        }
+    )
+    assert len(findings_for(run_scan(root), "TL105")) == expected
+
+
+def test_tl105_resolves_go_matrix(make_repo, run_scan):
+    root = make_repo(
+        {
+            "go.mod": "module example.com/demo\ngo 1.22\n",
+            ".github/workflows/ci.yml": """
+            jobs:
+              test:
+                strategy:
+                  matrix:
+                    go: ["1.21", "1.22", "1.23"]
+                    include:
+                      - go: "1.20.14"
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: ${{ matrix.go }}
+            """,
+        }
+    )
+    findings = findings_for(run_scan(root), "TL105")
+    assert len(findings) == 2
+    assert {
+        e.location.line
+        for f in findings
+        for e in f.evidence
+        if e.location.path == ".github/workflows/ci.yml"
+    } == {5, 7}
+
+
+def test_tl105_skips_excluded_and_unresolved_matrix_versions(make_repo, run_scan):
+    root = make_repo(
+        {
+            "go.mod": "module example.com/demo\ngo 1.22\n",
+            ".github/workflows/excluded.yml": """
+            jobs:
+              test:
+                strategy:
+                  matrix:
+                    go: ["1.21", "1.22"]
+                    exclude:
+                      - go: "1.21"
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: ${{ matrix.go }}
+            """,
+            ".github/workflows/dynamic.yml": """
+            jobs:
+              test:
+                strategy:
+                  matrix: ${{ fromJSON(inputs.matrix) }}
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: ${{ matrix.go }}
+            """,
+        }
+    )
+    assert not findings_for(run_scan(root), "TL105")
+
+
+def test_tl105_reports_remaining_matrix_versions_after_exclusions(make_repo, run_scan):
+    root = make_repo(
+        {
+            "go.mod": "module example.com/demo\ngo 1.22\n",
+            ".github/workflows/ci.yml": """
+            jobs:
+              test:
+                strategy:
+                  matrix:
+                    go: ["1.20", "1.21", "1.22"]
+                    exclude:
+                      - go: "1.20"
+                    include:
+                      - go: "1.19"
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: ${{ matrix.go }}
+            """,
+        }
+    )
+    findings = findings_for(run_scan(root), "TL105")
+    assert len(findings) == 2
+    assert any("1.21" in f.message for f in findings)
+    assert any("1.19" in f.message for f in findings)
+    assert not any("1.20" in f.message for f in findings)
+
+
+def test_tl105_only_compares_official_golang_images(make_repo, run_scan):
+    root = make_repo(
+        {
+            "go.mod": "module example.com/demo\ngo 1.22\n",
+            "Dockerfile.hub": "FROM docker.io/golang:1.21\n",
+            "Dockerfile.custom": "FROM example.org/custom/golang:1.21\n",
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL105")
+    assert {e.location.path for e in f.evidence} == {"go.mod", "Dockerfile.hub"}
+
+
+@pytest.mark.parametrize(
+    "dockerfile",
+    [
+        "FROM golang:${GO_VERSION}\nARG GO_VERSION=1.21\n",
+        "FROM golang:${GO_VERSION:-1.22}\nARG GO_VERSION=1.21\n",
+        "FROM golang:1.22 AS first\nENV GO_VERSION=1.21\nFROM golang:${GO_VERSION}\n",
+        "FROM golang:1.21@" + "sha256:" + "a" * 64 + "\n",
+    ],
+)
+def test_tl105_does_not_infer_go_versions_from_stage_local_args_or_digests(
+    make_repo, run_scan, dockerfile
+):
+    root = make_repo({"go.mod": "module example.com/demo\ngo 1.22\n", "Dockerfile": dockerfile})
+    assert not findings_for(run_scan(root), "TL105")
+
+
+def test_tl105_skips_ambiguous_matrix_include_values(make_repo, run_scan):
+    root = make_repo(
+        {
+            "go.mod": "module example.com/demo\ngo 1.22\n",
+            ".github/workflows/ci.yml": """
+            jobs:
+              test:
+                strategy:
+                  matrix:
+                    os: [ubuntu-latest]
+                    include:
+                      - go: "1.21"
+                      - go: "1.22"
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: ${{ matrix.go }}
+            """,
+        }
+    )
+    assert not findings_for(run_scan(root), "TL105")
+
+
+def test_tl105_handles_include_only_matrix(make_repo, run_scan):
+    root = make_repo(
+        {
+            "go.mod": "module example.com/demo\ngo 1.22\n",
+            ".github/workflows/ci.yml": """
+            jobs:
+              test:
+                strategy:
+                  matrix:
+                    include:
+                      - go: "1.21"
+                      - go: "1.22"
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: ${{ matrix.go }}
+            """,
+        }
+    )
+    (f,) = findings_for(run_scan(root), "TL105")
+    assert "1.21" in f.message
+
+
+def test_tl105_skips_multiline_version_ranges(make_repo, run_scan):
+    root = make_repo(
+        {
+            "go.mod": "module example.com/demo\ngo 1.22\n",
+            ".github/workflows/ci.yml": """
+            jobs:
+              test:
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: |
+                        1.21
+                        || 1.22
+            """,
+        }
+    )
+    assert not findings_for(run_scan(root), "TL105")
+
+
+def test_tl105_distinguishes_named_stages_and_jobs(make_repo, run_scan):
+    root = make_repo(
+        {
+            "go.mod": "module example.com/demo\ngo 1.22\n",
+            "Dockerfile": "FROM golang:1.21 AS build\nFROM golang:1.21 AS test\n",
+            ".github/workflows/ci.yml": """
+            jobs:
+              build:
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: "1.21"
+              test:
+                steps:
+                  - uses: actions/setup-go@v5
+                    with:
+                      go-version: "1.21"
+            """,
+        }
+    )
+    findings = findings_for(run_scan(root), "TL105")
+    assert len(findings) == 4
+    assert {
+        (e.location.path, e.location.line)
+        for f in findings
+        for e in f.evidence
+        if e.location.path != "go.mod"
+    } == {
+        ("Dockerfile", 1),
+        ("Dockerfile", 2),
+        (".github/workflows/ci.yml", 6),
+        (".github/workflows/ci.yml", 11),
+    }
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {},
+        {"submodule/go.mod": "module example.com/submodule\ngo 1.22\n"},
+        {"go.mod": "module example.com/demo\n// go 1.22\ntoolchain go1.22.0\n"},
+        {"go.mod": "module example.com/demo\ngo 1.22oops\n"},
+        {"go.mod": "module example.com/demo\ngo 1.22\ngo 1.23\n"},
+        {"go.mod": "module example.com/demo\ngo 1.22\n", ".gitignore": "go.mod\n"},
+    ],
+)
+def test_tl105_requires_root_go_directive(make_repo, run_scan, files):
+    root = make_repo({**files, "Dockerfile": "FROM golang:1.21\n"})
+    assert not findings_for(run_scan(root), "TL105")
 
 
 # ------------------------------------------------------------------ commands

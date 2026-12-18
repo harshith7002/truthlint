@@ -25,7 +25,7 @@ class CIStep:
 
 @dataclass
 class CIRuntimeClaim:
-    runtime: str  # "python" | "node"
+    runtime: str  # "python" | "node" | "go"
     raw: str
     path: str
     line: int | None
@@ -44,11 +44,20 @@ class CIConfig:
 _MATRIX_REF = re.compile(r"^\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}$")
 
 
-def _matrix_values(strategy: Any, key: str) -> list[tuple[str, int | None]]:
+def _matrix_values(
+    strategy: Any, key: str, *, skip_ambiguous: bool = False
+) -> list[tuple[str, int | None]]:
     if not isinstance(strategy, dict):
         return []
     matrix = strategy.get("matrix")
     if not isinstance(matrix, dict):
+        return []
+    if (
+        skip_ambiguous
+        and key not in matrix
+        and any(name not in ("include", "exclude") for name, _ in yamlx.items(matrix))
+    ):
+        # A later include can replace a value added to another matrix axis.
         return []
     out: list[tuple[str, int | None]] = []
     vals = matrix.get(key)
@@ -57,6 +66,21 @@ def _matrix_values(strategy: Any, key: str) -> list[tuple[str, int | None]]:
         out += [(str(v), line) for v in vals if not isinstance(v, dict | list)]
     elif isinstance(vals, str | int | float) and not str(vals).startswith("${{"):
         out.append((str(vals), line))
+    exclusions = matrix.get("exclude")
+    if skip_ambiguous and exclusions:
+        # Without expanding every combination, keep only values that no exclusion
+        # could remove. Explicit include entries are applied after exclusions.
+        if not isinstance(exclusions, list) or any(
+            not isinstance(exclusion, dict)
+            or key not in exclusion
+            or not isinstance(exclusion[key], str | int | float)
+            or "${{" in str(exclusion[key])
+            for exclusion in exclusions
+        ):
+            out = []
+        else:
+            excluded = {str(exclusion[key]) for exclusion in exclusions}
+            out = [(val, line) for val, line in out if val not in excluded]
     for inc in matrix.get("include") or []:
         if isinstance(inc, dict) and key in inc:
             out.append((str(inc[key]), yamlx.value_line(inc, key)))
@@ -106,17 +130,23 @@ def parse_github_workflow(text: str, path: str) -> CIConfig:
                 for runtime, act, key in (
                     ("python", "actions/setup-python", "python-version"),
                     ("node", "actions/setup-node", "node-version"),
+                    ("go", "actions/setup-go", "go-version"),
                 ):
                     if action == act and key in s.with_:
                         raw = str(s.with_[key])
                         mref = _MATRIX_REF.match(raw.strip())
                         if mref:
-                            for val, line in _matrix_values(strategy, mref.group(1)):
+                            for val, line in _matrix_values(
+                                strategy, mref.group(1), skip_ambiguous=runtime == "go"
+                            ):
                                 cfg.runtime_claims.append(
                                     CIRuntimeClaim(runtime, val, path, line, f"{job_name} matrix")
                                 )
                         elif "${{" not in raw:
-                            for piece in raw.split("\n"):
+                            # setup-go accepts one version selector, including ranges.
+                            pieces = [raw] if runtime == "go" else raw.split("\n")
+                            via = f"{job_name} {act}" if runtime == "go" else act
+                            for piece in pieces:
                                 if piece.strip():
                                     cfg.runtime_claims.append(
                                         CIRuntimeClaim(
@@ -124,7 +154,7 @@ def parse_github_workflow(text: str, path: str) -> CIConfig:
                                             piece.strip(),
                                             path,
                                             s.with_lines.get(key),
-                                            f"{act}",
+                                            via,
                                         )
                                     )
         container = job.get("container")

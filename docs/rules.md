@@ -11,6 +11,7 @@ Rules marked **deep** only run with `truthlint scan --deep`. Use `truthlint expl
 | [TL102](#tl102) | Node.js version contradiction | runtime | high | default |
 | [TL103](#tl103) | Container runtime differs from local pin | containers | low | default |
 | [TL104](#tl104) | Declared minimum runtime is never tested in CI | ci | low | deep |
+| [TL105](#tl105) | Go version contradiction | runtime | high | default |
 | [TL201](#tl201) | Command runs an undefined package script | documentation | high | default |
 | [TL202](#tl202) | Command runs an undefined make target | documentation | high | default |
 | [TL203](#tl203) | Command references a missing file or directory | documentation | high | default |
@@ -81,6 +82,14 @@ The Docker base image runs a different runtime minor version than the local pin 
 CI pins concrete runtime versions, none of which is the lowest version the project claims to support.
 
 *Why it matters:* Support for the lower bound is a claim nobody verifies; syntax or API usage from newer versions slips in unnoticed.
+
+## TL105
+
+**Go version contradiction**
+
+A numeric Go version selected by an official golang image or GitHub Actions setup-go step is lower than the go directive in the root go.mod. Unresolved expressions and ambiguous versions are skipped.
+
+*Why it matters:* A configured toolchain below the module's minimum may fail to build it or require an automatic toolchain download.
 
 ## TL201
 

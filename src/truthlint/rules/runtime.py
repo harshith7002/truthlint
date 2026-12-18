@@ -1,4 +1,4 @@
-"""Runtime version consistency (Python and Node) across manifests, docs, Docker and CI."""
+"""Runtime version consistency (Python, Node and Go) across manifests, docs, Docker and CI."""
 
 from __future__ import annotations
 
@@ -60,6 +60,16 @@ TL104 = register(
         "Support for the lower bound is a claim nobody verifies; syntax or API usage from newer versions slips in unnoticed.",
     )
 )
+TL105 = register(
+    RuleInfo(
+        "TL105",
+        "Go version contradiction",
+        Category.RUNTIME,
+        Severity.HIGH,
+        "A numeric Go version selected by an official golang image or GitHub Actions setup-go step is lower than the go directive in the root go.mod. Unresolved expressions and ambiguous versions are skipped.",
+        "A configured toolchain below the module's minimum may fail to build it or require an automatic toolchain download.",
+    )
+)
 
 MIN_CONTEXT = re.compile(
     r"\b(requires?|required|requirements?|minimum|at least|need(?:s|ed)?|prerequisites?|supports?|compatible|install)\b",
@@ -81,6 +91,20 @@ PY_BADGE = re.compile(r"badge/python-v?(3\.\d{1,2})(%2B|\+)?[-_]", re.I)
 NODE_BADGE = re.compile(
     r"badge/node(?:\.?js)?-v?(?:%3E%3D|>=)?(\d{1,2})(?:\.\d+)*(%2B|\+)?[-_]", re.I
 )
+
+_GO_MINOR = r"[1-9][0-9]*\.(?:0|[1-9][0-9]*)"
+_GO_PATCH = r"\.(?:0|[1-9][0-9]*)"
+_GO_RELEASE = re.compile(rf"{_GO_MINOR}(?:{_GO_PATCH})?")
+_GO_DOCKER_TAG = re.compile(rf"{_GO_RELEASE.pattern}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]*)?")
+_GO_CI_VERSION = re.compile(rf"v?{_GO_MINOR}(?:{_GO_PATCH}|\.[xX*])?")
+_GO_IMAGES = {
+    "golang",
+    "library/golang",
+    "docker.io/golang",
+    "docker.io/library/golang",
+    "index.docker.io/golang",
+    "index.docker.io/library/golang",
+}
 
 
 @dataclass
@@ -221,18 +245,28 @@ def _docker_claims(ctx: RepoContext, runtime: str) -> list[Claim]:
     claims: list[Claim] = []
     for df in ctx.dockerfiles:
         for stage in df.stages:
-            image = df.resolve(stage.image)
+            image = df.resolve_from(stage.image) if runtime == "go" else df.resolve(stage.image)
             name, tag = image_tag(image)
             if not tag or "$" in tag:
                 continue
             v = None
-            if name == runtime:
+            if runtime == "go":
+                # When a digest is present the tag alone cannot identify the image.
+                if "@" in image or "$" in image:
+                    continue
+                repository = image.rsplit(":", 1)[0]
+                if repository in _GO_IMAGES and _GO_DOCKER_TAG.fullmatch(tag):
+                    v = parse_numeric(tag)
+            elif name == runtime:
                 v = parse_numeric(tag)
             elif runtime == "python":
                 m = re.search(r"python(3\.\d+)", tag)
                 v = parse_numeric(m.group(1)) if m else None
             if v and (runtime == "node" or len(v) >= 2):
-                claims.append(Claim(df.path, "exact", df.path, stage.line, v, image))
+                source = (
+                    f"{df.path} ({stage.alias})" if runtime == "go" and stage.alias else df.path
+                )
+                claims.append(Claim(source, "exact", df.path, stage.line, v, image))
     return claims
 
 
@@ -245,6 +279,8 @@ def _ci_claims(ctx: RepoContext, runtime: str) -> list[Claim]:
             raw = c.raw.strip()
             if runtime == "python" and re.match(r"^(pypy|graalpy)", raw, re.I):
                 continue
+            if runtime == "go" and not _GO_CI_VERSION.fullmatch(raw):
+                continue
             v = parse_numeric(raw.lstrip("v"))
             if not v or (runtime == "python" and len(v) < 2):
                 continue
@@ -252,6 +288,50 @@ def _ci_claims(ctx: RepoContext, runtime: str) -> list[Claim]:
                 pass
             claims.append(Claim(f"{c.path} ({c.via})", "exact", c.path, c.line, v, raw))
     return claims
+
+
+def _go_minimum(ctx: RepoContext) -> Claim | None:
+    if "go.mod" not in ctx.file_set:
+        return None
+    text = ctx.read("go.mod")
+    if not text:
+        return None
+    minimum = None
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        parts = line.split("//", 1)[0].split()
+        if not parts or parts[0] != "go":
+            continue
+        if minimum is not None or len(parts) != 2 or not _GO_RELEASE.fullmatch(parts[1]):
+            return None
+        version = parse_numeric(parts[1])
+        if version:
+            minimum = Claim("go.mod", "min", "go.mod", line_number, version, parts[1])
+    return minimum
+
+
+class GoRuntimeCheck(Check):
+    rules = (TL105,)
+
+    def run(self, ctx: RepoContext) -> Iterator[Finding]:
+        minimum = _go_minimum(ctx)
+        if minimum is None:
+            return
+        for claim in _docker_claims(ctx, "go") + _ci_claims(ctx, "go"):
+            # A floating minor selector (e.g. 1.22) may include a suitable patch.
+            if claim.version >= minimum.version[: len(claim.version)]:
+                continue
+            version = ".".join(str(part) for part in claim.version)
+            yield finding(
+                TL105,
+                fingerprint=f"{claim.source}|{claim.snippet}",
+                message=f"{claim.source} selects Go {version}, below the Go {minimum.snippet} minimum in go.mod.",
+                evidence=[
+                    ev(ctx, claim.path, claim.line, f"selects Go via {claim.snippet!r}"),
+                    ev(ctx, minimum.path, minimum.line, f"declares go {minimum.snippet}"),
+                ],
+                confidence=Confidence.HIGH,
+                fix=f"Use Go {minimum.snippet} or newer in {claim.path}.",
+            )
 
 
 def _replace_version_edit(ctx: RepoContext, claim: Claim, new_version: str) -> list[TextEdit]:

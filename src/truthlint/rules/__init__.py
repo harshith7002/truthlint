@@ -9,7 +9,7 @@ from .containers import DockerCheck
 from .deps import JsDependencyCheck, PythonDependencyCheck
 from .docs import DocReferenceCheck
 from .env import EnvVarCheck
-from .runtime import NodeRuntimeCheck, PythonRuntimeCheck
+from .runtime import GoRuntimeCheck, NodeRuntimeCheck, PythonRuntimeCheck
 
 # Heuristic rules with a higher false-positive risk run only with --deep.
 DEEP_ONLY = {"TL104", "TL302", "TL402", "TL501", "TL503"}
@@ -20,6 +20,7 @@ def default_checks() -> list[Check]:
         ManifestCheck(),
         PythonRuntimeCheck(),
         NodeRuntimeCheck(),
+        GoRuntimeCheck(),
         DocCommandCheck(),
         DocReferenceCheck(),
         CICommandCheck(),

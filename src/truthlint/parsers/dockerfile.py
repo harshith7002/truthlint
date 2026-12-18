@@ -28,6 +28,7 @@ class Dockerfile:
     instructions: list[Instruction] = field(default_factory=list)
     args: dict[str, str] = field(default_factory=dict)
     stages: list[Stage] = field(default_factory=list)
+    global_args: dict[str, str] = field(default_factory=dict)
 
     @property
     def dir(self) -> str:
@@ -35,6 +36,12 @@ class Dockerfile:
 
     def resolve(self, text: str) -> str:
         return resolve_vars(text, self.args)
+
+    def resolve_from(self, text: str) -> str:
+        """Resolve simple references to ARG defaults declared before the first FROM."""
+        if re.search(r"\$\{[^}]*[:+-]", text):
+            return text
+        return resolve_vars(text, self.global_args)
 
     def of(self, *cmds: str) -> list[Instruction]:
         return [i for i in self.instructions if i.cmd in cmds]
@@ -95,9 +102,14 @@ def parse_dockerfile(text: str, path: str) -> Dockerfile:
             for token in args.split():
                 if "=" in token:
                     k, v = token.split("=", 1)
-                    df.args.setdefault(k, v.strip("\"'"))
+                    v = v.strip("\"'")
+                    df.args.setdefault(k, v)
+                    if not df.stages:
+                        df.global_args[k] = v
                 else:
                     df.args.setdefault(token, "")
+                    if not df.stages:
+                        df.global_args.setdefault(token, "")
         elif cmd == "ENV":
             # ENV values are visible to later instructions; useful for version vars
             for k, v in parse_env_pairs(args).items():

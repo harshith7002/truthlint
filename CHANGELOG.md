@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- TL105 reports Go toolchain versions selected by Docker and GitHub Actions that are below the minimum in the root `go.mod`.
 - TL101 and TL102 now check Python and Node versions pinned in the `[tools]` table of
   `mise.toml` and `.mise.toml` at the repository root.
 - SARIF 2.1.0 output (`truthlint report --format sarif`, also `scan --format sarif`) for GitHub code scanning:
