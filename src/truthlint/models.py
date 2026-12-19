@@ -191,6 +191,7 @@ class ScanResult(BaseModel):
     notes: list[ScanNote] = Field(default_factory=list)
     rules_run: list[str] = Field(default_factory=list)
     suppressed: int = 0
+    baseline_suppressed: int | None = Field(default=None, exclude=True)
 
     def find(self, finding_id: str) -> Finding | None:
         wanted = finding_id.strip().upper()

@@ -54,6 +54,7 @@ def scan(
     exclude: list[str] | None = None,
     respect_gitignore: bool = True,
     progress: ProgressFn | None = None,
+    baseline_ids: set[str] | None = None,
 ) -> ScanResult:
     root_path = Path(root).resolve()
     if not root_path.is_dir():
@@ -110,6 +111,16 @@ def scan(
             suppressed += 1
             continue
         kept.setdefault(f.id, f)
+    baseline_suppressed = None
+    if baseline_ids is not None:
+        matched = kept.keys() & baseline_ids
+        baseline_suppressed = len(matched)
+        for finding_id in matched:
+            del kept[finding_id]
+        # Keep the onboarding audit, but drop links to hidden findings.
+        for step in onboarding.steps:
+            if step.finding_id in matched:
+                step.finding_id = None
     final = sorted(
         kept.values(),
         key=lambda f: (-f.severity.rank, f.rule_id, f.primary.path, f.primary.line or 0),
@@ -117,6 +128,9 @@ def scan(
 
     say("Scoring")
     truth = compute_truth_score(final)
+    if baseline_suppressed is not None:
+        explanation = truth.explanation if final else "The Truth Score covers new findings only."
+        truth.explanation = f"{baseline_suppressed} suppressed by baseline. {explanation}"
     return ScanResult(
         version=__version__,
         root=str(root_path),
@@ -128,4 +142,5 @@ def scan(
         notes=ctx.notes,
         rules_run=sorted(rules_run - disabled),
         suppressed=suppressed,
+        baseline_suppressed=baseline_suppressed,
     )

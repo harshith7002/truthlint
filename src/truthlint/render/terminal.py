@@ -106,7 +106,12 @@ def render_scores(console: Console, result: ScanResult) -> None:
             sev.append(f" {counts[s]} {s.value} ", style=SEV_STYLE[s])
             sev.append(" ")
     if not result.findings:
-        sev = Text("No contradictions found", style="bold green")
+        sev = Text(
+            "No new contradictions"
+            if result.baseline_suppressed is not None
+            else "No contradictions found",
+            style="bold green",
+        )
     fixable = sum(1 for f in result.findings if f.fix.edits)
     body = Group(
         left,
@@ -174,6 +179,8 @@ def render_findings(
     console: Console, result: ScanResult, limit: int | None = None, verbose: bool = False
 ) -> None:
     if not result.findings:
+        if result.baseline_suppressed is not None:
+            return
         console.print(
             Panel(
                 Text("No inconsistencies detected by the checks that ran.", style="green"),

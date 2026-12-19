@@ -95,7 +95,12 @@ def render_markdown(result: ScanResult) -> str:
 
     lines += ["## Findings", ""]
     if not result.findings:
-        lines += ["No contradictions found. ✅", ""]
+        lines += [
+            "No new contradictions found. ✅"
+            if result.baseline_suppressed is not None
+            else "No contradictions found. ✅",
+            "",
+        ]
     else:
         lines += ["| ID | Severity | Confidence | Title | Location |", "|---|---|---|---|---|"]
         for f in result.findings:

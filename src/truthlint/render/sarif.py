@@ -140,5 +140,7 @@ def render_sarif(result: ScanResult) -> str:
             "suppressed": result.suppressed,
         },
     }
+    if result.baseline_suppressed is not None:
+        run["properties"]["baselineSuppressed"] = result.baseline_suppressed
     doc = {"$schema": SARIF_SCHEMA, "version": SARIF_VERSION, "runs": [run]}
     return json.dumps(doc, indent=2, ensure_ascii=False)

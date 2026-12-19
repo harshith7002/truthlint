@@ -35,6 +35,132 @@ def test_scan_json_is_valid_and_complete(make_repo):
     assert "+B=" in f["fix"]["patch"]
 
 
+def test_baseline_suppresses_existing_findings_for_both_gates(make_repo, tmp_path):
+    root = make_repo(REPO)
+    baseline = tmp_path / "baseline.json"
+    saved = runner.invoke(app, ["report", str(root), "-f", "json", "-o", str(baseline)])
+    assert saved.exit_code == 0, saved.output
+    before = json.loads(baseline.read_text(encoding="utf-8"))
+    assert before["findings"]
+    assert "baseline_suppressed" not in before["summary"]
+    args = [
+        "scan",
+        str(root),
+        "--baseline",
+        str(baseline),
+        "--fail-on",
+        "low",
+        "--fail-under",
+        "100",
+    ]
+    terminal = runner.invoke(app, args)
+    assert terminal.exit_code == 0, terminal.output
+    assert f"{len(before['findings'])} suppressed by baseline" in terminal.stdout
+    assert "No new contradictions" in terminal.stdout
+    hidden = {f["id"] for f in before["findings"]}
+    assert not any(fid in terminal.stdout for fid in hidden)
+    assert any(step["finding_id"] in hidden for step in before["onboarding"]["steps"])
+    for step in before["onboarding"]["steps"]:
+        if step["finding_id"] in hidden:
+            step["finding_id"] = None
+    for command in ("scan", "report"):
+        res = runner.invoke(app, [command, str(root), "--baseline", str(baseline), "-f", "json"])
+        assert res.exit_code == 0, res.output
+        data = json.loads(res.stdout)
+        assert data["findings"] == data["truth"]["deductions"] == []
+        assert data["summary"]["truth_score"] == 100
+        assert data["summary"]["baseline_suppressed"] == len(before["findings"])
+        assert data["onboarding"] == before["onboarding"]
+        assert data["suppressed"] == before["suppressed"]
+
+
+@pytest.mark.parametrize(
+    ("gate", "expected"),
+    [(["--fail-on", "medium"], 1), (["--fail-on", "high"], 0), (["--fail-under", "100"], 1)],
+)
+def test_baseline_gates_only_new_finding_after_line_shift(make_repo, tmp_path, gate, expected):
+    root = make_repo(REPO)
+    baseline = tmp_path / "baseline.json"
+    saved = runner.invoke(app, ["report", str(root), "-f", "json", "-o", str(baseline)])
+    assert saved.exit_code == 0
+    (root / "app.py").write_text("\n" + REPO["app.py"] + "os.environ['C']\n", encoding="utf-8")
+    res = runner.invoke(app, ["scan", str(root), "--baseline", str(baseline), "-f", "json", *gate])
+    assert res.exit_code == expected, res.output
+    data = json.loads(res.stdout)
+    (new,) = data["findings"]
+    assert new["rule_id"] == "TL401"
+    assert new["evidence"][0]["location"]["line"] == 5
+    assert [d["finding_id"] for d in data["truth"]["deductions"]] == [new["id"]]
+
+
+def test_empty_baseline_does_not_hide_new_findings(make_repo, tmp_path):
+    root = make_repo(REPO)
+    baseline = tmp_path / "empty.json"
+    saved = runner.invoke(
+        app, ["report", str(EXAMPLES / "healthy-library"), "-f", "json", "-o", str(baseline)]
+    )
+    assert saved.exit_code == 0
+    res = runner.invoke(app, ["scan", str(root), "--baseline", str(baseline), "--fail-on", "high"])
+    assert res.exit_code == 1
+    assert "0 suppressed by baseline" in res.stdout and "TL202" in res.stdout
+
+
+def test_baseline_rejects_malformed_finding_id(make_repo, tmp_path):
+    root = make_repo(REPO)
+    report = json.loads(runner.invoke(app, ["report", str(root), "-f", "json"]).stdout)
+    report["findings"][0]["id"] = "TL202"
+    path = tmp_path / "invalid.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    res = runner.invoke(app, ["scan", str(root), "--baseline", str(path)])
+    assert res.exit_code == 2 and "invalid finding ID" in res.stderr
+
+
+def test_baseline_other_formats(make_repo, tmp_path):
+    root = make_repo(REPO)
+    baseline = tmp_path / "baseline.json"
+    assert (
+        runner.invoke(app, ["report", str(root), "-f", "json", "-o", str(baseline)]).exit_code == 0
+    )
+    count = len(json.loads(baseline.read_text(encoding="utf-8"))["findings"])
+    args = ["report", str(root), "--baseline", str(baseline), "-f"]
+    md = runner.invoke(app, [*args, "markdown"])
+    assert f"{count} suppressed by baseline" in md.stdout
+    assert "No new contradictions" in md.stdout
+    github = runner.invoke(app, [*args, "github"])
+    assert github.exit_code == 0 and github.stdout == ""
+    assert f"{count} suppressed by baseline" in github.stderr
+    sarif = runner.invoke(app, [*args, "sarif"])
+    run = json.loads(sarif.stdout)["runs"][0]
+    assert run["results"] == []
+    assert run["properties"]["baselineSuppressed"] == count
+
+
+@pytest.mark.parametrize("content", [None, b"not-json", b"[]", b"{}", b"\xff", b'{"findings":[]}'])
+def test_bad_baseline_is_a_usage_error(make_repo, tmp_path, content):
+    root = make_repo(REPO)
+    path = tmp_path / "bad.json"
+    if content is not None:
+        path.write_bytes(content)
+    res = runner.invoke(app, ["scan", str(root), "--baseline", str(path), "-f", "json"])
+    assert res.exit_code == 2
+    assert "baseline" in res.stderr and "bad.json" in res.stderr and not res.stdout
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"schema_version": 2}, {"tool": "other"}, {"findings": [{"id": "bad"}]}],
+)
+def test_invalid_report_rejected_before_writing(make_repo, tmp_path, change):
+    root = make_repo(REPO)
+    report = json.loads(runner.invoke(app, ["report", str(root), "-f", "json"]).stdout)
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps({**report, **change}), encoding="utf-8")
+    output = tmp_path / "report.md"
+    res = runner.invoke(app, ["report", str(root), "--baseline", str(path), "-o", str(output)])
+    assert res.exit_code == 2 and "truthlint JSON" in res.stderr
+    assert not output.exists()
+
+
 def test_report_markdown_to_file(make_repo, tmp_path):
     root = make_repo(REPO)
     out = tmp_path / "report.md"

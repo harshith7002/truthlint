@@ -145,6 +145,26 @@ jobs:
         if: always()
 ```
 
+### Gate only new findings
+
+Save a full JSON report from a known revision. Give the same file to later scans and reports.
+
+```bash
+truthlint report . --format json -o truthlint-baseline.json
+truthlint scan . --baseline truthlint-baseline.json --fail-on high
+truthlint report . --baseline truthlint-baseline.json -o new-findings.md
+```
+
+The baseline matches stable finding IDs after the usual filters. The Truth Score, `--fail-on`
+and `--fail-under` use only new findings. The onboarding audit still describes the whole
+repository. Use the same scan options when creating and comparing reports.
+
+The terminal and Markdown show how many findings matched. JSON includes
+`summary.baseline_suppressed`, SARIF includes `runs[0].properties.baselineSuppressed`, and the
+GitHub format sends the count to stderr. A missing or invalid baseline exits with code 2.
+Keep the original report as a trusted CI artifact. Review it before sharing because reports
+can include source excerpts and suggested patches.
+
 ### GitHub Actions annotations
 
 Show findings directly in GitHub Actions with [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands).

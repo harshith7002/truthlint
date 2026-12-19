@@ -22,7 +22,7 @@ from .engine import scan as run_scan
 from .fixes import EditConflict, apply_finding, build_patches, finding_patches, write_patch
 from .models import ScanResult, Severity
 from .render.github import render_github
-from .render.json_report import render_json
+from .render.json_report import load_baseline, render_json
 from .render.markdown import render_markdown
 from .render.sarif import render_sarif
 from .render.terminal import render_explain, render_finding, render_profile, render_scan
@@ -79,6 +79,12 @@ ExcludeOpt = Annotated[
 NoIgnoreOpt = Annotated[
     bool, typer.Option("--no-gitignore", help="Do not honour .gitignore files.")
 ]
+BaselineOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--baseline", help="Report and score only findings absent from this truthlint JSON report."
+    ),
+]
 
 
 def _version(value: bool) -> None:
@@ -100,11 +106,21 @@ def _root(
 
 
 def _do_scan(
-    path: Path, deep: bool, exclude: list[str] | None, no_gitignore: bool, quiet: bool = False
+    path: Path,
+    deep: bool,
+    exclude: list[str] | None,
+    no_gitignore: bool,
+    quiet: bool = False,
+    baseline: Path | None = None,
 ) -> ScanResult:
     if not path.exists() or not path.is_dir():
         err.print(f"[red]error:[/] {escape(str(path))} is not a directory")
         raise typer.Exit(2)
+    try:
+        baseline_ids = load_baseline(baseline) if baseline is not None else None
+    except (OSError, ValueError) as exc:
+        err.print(f"[red]error:[/] invalid baseline {escape(str(baseline))}: {escape(str(exc))}")
+        raise typer.Exit(2) from exc
     show = not quiet and err.is_terminal
     if show:
         with err.status("[magenta]Investigating repository…", spinner="dots") as status:
@@ -113,9 +129,16 @@ def _do_scan(
                 deep=deep,
                 exclude=exclude or [],
                 respect_gitignore=not no_gitignore,
+                baseline_ids=baseline_ids,
                 progress=lambda m: status.update(f"[magenta]{m}…"),
             )
-    return run_scan(path, deep=deep, exclude=exclude or [], respect_gitignore=not no_gitignore)
+    return run_scan(
+        path,
+        deep=deep,
+        exclude=exclude or [],
+        respect_gitignore=not no_gitignore,
+        baseline_ids=baseline_ids,
+    )
 
 
 def _write(text: str, output: Path | None) -> None:
@@ -129,9 +152,16 @@ def _write(text: str, output: Path | None) -> None:
         err.print(f"[green]✔[/] wrote {escape(str(output))}")
 
 
+def _write_report(result: ScanResult, fmt: str, output: Path | None) -> None:
+    if fmt == "github" and result.baseline_suppressed is not None:
+        err.print(f"{result.baseline_suppressed} suppressed by baseline")
+    _write(_RENDERERS[fmt](result), output)
+
+
 @app.command()
 def scan(
     path: PathArg = Path("."),
+    baseline: BaselineOpt = None,
     deep: DeepOpt = False,
     exclude: ExcludeOpt = None,
     no_gitignore: NoIgnoreOpt = False,
@@ -162,10 +192,15 @@ def scan(
 ) -> None:
     """Investigate a repository and report contradictions between its claims and reality."""
     result = _do_scan(
-        path, deep, exclude, no_gitignore, quiet=fmt != ScanFormat.terminal and output is None
+        path,
+        deep,
+        exclude,
+        no_gitignore,
+        quiet=fmt != ScanFormat.terminal and output is None,
+        baseline=baseline,
     )
     if fmt != ScanFormat.terminal:
-        _write(_RENDERERS[fmt.value](result), output)
+        _write_report(result, fmt.value, output)
     else:
         if output:
             with open(output, "w", encoding="utf-8") as fh:
@@ -192,6 +227,7 @@ def _gate(result: ScanResult, fail_under: int | None, fail_on: Severity | None) 
 @app.command()
 def report(
     path: PathArg = Path("."),
+    baseline: BaselineOpt = None,
     fmt: Annotated[
         ReportFormat, typer.Option("--format", "-f", help="Report format.")
     ] = ReportFormat.markdown,
@@ -203,8 +239,8 @@ def report(
     no_gitignore: NoIgnoreOpt = False,
 ) -> None:
     """Generate a Markdown, JSON, SARIF or GitHub Actions annotation report."""
-    result = _do_scan(path, deep, exclude, no_gitignore, quiet=output is None)
-    _write(_RENDERERS[fmt.value](result), output)
+    result = _do_scan(path, deep, exclude, no_gitignore, quiet=output is None, baseline=baseline)
+    _write_report(result, fmt.value, output)
 
 
 @app.command()

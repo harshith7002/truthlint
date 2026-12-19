@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows
 - SARIF 2.1.0 output (`truthlint report --format sarif`, also `scan --format sarif`) for GitHub code scanning:
   one result per finding with the other side of the contradiction as related locations, rule metadata
   linking to the rule docs, and stable fingerprints. Validated against the official OASIS schema in tests.
+- `scan` and `report` accept `--baseline` to show and score only findings absent from a saved JSON report.
 
 ### Fixed
 
