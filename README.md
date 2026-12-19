@@ -145,6 +145,16 @@ jobs:
         if: always()
 ```
 
+### GitHub Actions annotations
+
+Show findings directly in GitHub Actions with [workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands).
+
+```bash
+truthlint scan . --format github --fail-on high
+```
+
+`truthlint report --format github` emits the same annotations. Each finding uses its first evidence location.
+
 ### GitHub code scanning (SARIF)
 
 `truthlint report --format sarif` writes [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html).
@@ -261,7 +271,7 @@ The bundled [`examples/healthy-library`](examples/healthy-library) must always s
                     │               onboarding audit · suppression · scoring
                     ▼                              ▼
               ┌──────────────────────────────────────────────────────────┐
-              │ ScanResult → Rich · Markdown · JSON · SARIF · patches    │
+              │ ScanResult → Rich · MD · JSON · SARIF · GitHub · patches  │
               └──────────────────────────────────────────────────────────┘
 ```
 
@@ -275,7 +285,7 @@ The bundled [`examples/healthy-library`](examples/healthy-library) must always s
 | `src/truthlint/onboarding.py` | Setup-instruction audit and onboarding score |
 | `src/truthlint/scoring.py` | Explainable Truth Score |
 | `src/truthlint/fixes.py` | Edit validation, unified diffs, consent-gated application |
-| `src/truthlint/render/` | Rich terminal UI, Markdown, JSON and SARIF reports |
+| `src/truthlint/render/` | Rich terminal UI, Markdown, JSON, SARIF and GitHub Actions annotations |
 | `src/truthlint/cli.py` | Typer commands |
 
 More detail in [docs/architecture.md](docs/architecture.md), including how to write a new rule.

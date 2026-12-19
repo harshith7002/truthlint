@@ -21,6 +21,7 @@ from . import __version__
 from .engine import scan as run_scan
 from .fixes import EditConflict, apply_finding, build_patches, finding_patches, write_patch
 from .models import ScanResult, Severity
+from .render.github import render_github
 from .render.json_report import render_json
 from .render.markdown import render_markdown
 from .render.sarif import render_sarif
@@ -45,15 +46,22 @@ class ScanFormat(StrEnum):
     json = "json"
     markdown = "markdown"
     sarif = "sarif"
+    github = "github"
 
 
 class ReportFormat(StrEnum):
     markdown = "markdown"
     json = "json"
     sarif = "sarif"
+    github = "github"
 
 
-_RENDERERS = {"markdown": render_markdown, "json": render_json, "sarif": render_sarif}
+_RENDERERS = {
+    "markdown": render_markdown,
+    "json": render_json,
+    "sarif": render_sarif,
+    "github": render_github,
+}
 
 
 PathArg = Annotated[Path, typer.Argument(help="Repository to analyse.", show_default=True)]
@@ -112,7 +120,8 @@ def _do_scan(
 
 def _write(text: str, output: Path | None) -> None:
     if output is None:
-        sys.stdout.write(text if text.endswith("\n") else text + "\n")
+        if text:
+            sys.stdout.write(text if text.endswith("\n") else text + "\n")
         sys.stdout.flush()
     else:
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -193,7 +202,7 @@ def report(
     exclude: ExcludeOpt = None,
     no_gitignore: NoIgnoreOpt = False,
 ) -> None:
-    """Generate a full Markdown, JSON or SARIF report with evidence, confidence and patches."""
+    """Generate a Markdown, JSON, SARIF or GitHub Actions annotation report."""
     result = _do_scan(path, deep, exclude, no_gitignore, quiet=output is None)
     _write(_RENDERERS[fmt.value](result), output)
 
