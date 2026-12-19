@@ -1548,7 +1548,7 @@ class CICommandCheck(Check):
                             evidence=[ev(ctx, cfg.path, step.line, f"uses: {step.uses}")],
                             fix=f"Restore `{local}/action.yml` or update the `uses:` path.",
                         )
-                cwd: str | None = ""
+                cwd: str | None = None if step.cwd_unknown else ""
                 if step.working_directory:
                     wd = step.working_directory
                     if "${{" in wd:
@@ -1571,7 +1571,8 @@ class CICommandCheck(Check):
                 if not step.run:
                     continue
                 state = job_state.fork()
-                state.cwd = cwd
+                if not step.continues_shell:
+                    state.cwd = cwd
                 for cmd in commands_from_script(step.run, step.run_line or 1):
                     if "${{" in cmd.raw and any(
                         "${{" in a or PLACEHOLDER in a for a in cmd.argv[:2]
@@ -1589,6 +1590,7 @@ class CICommandCheck(Check):
                         )
                 job_state.created |= state.created
                 job_state.cloned = job_state.cloned or state.cloned
+                job_state.cwd = state.cwd
 
 
 class ScriptCommandCheck(Check):

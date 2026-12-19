@@ -582,6 +582,72 @@ def test_tl203_guard_does_not_hide_unrelated_missing_path(make_repo, run_scan, c
     assert "scripts/setup.sh" in missing.message
 
 
+def test_tl203_gitlab_inherited_script_cites_template(make_repo, run_scan):
+    root = make_repo(
+        {
+            ".gitlab-ci.yml": (
+                ".base:\n  script:\n    - echo ready\n\n    - bash scripts/missing.sh\n"
+                "build:\n  extends: .base\n"
+            )
+        }
+    )
+    (missing,) = findings_for(run_scan(root), "TL203")
+    assert "scripts/missing.sh" in missing.message
+    assert any(
+        e.location.path == ".gitlab-ci.yml" and e.location.line == 5 for e in missing.evidence
+    )
+
+
+def test_gitlab_inherited_before_script_and_after_script_shell_state(make_repo, run_scan):
+    root = make_repo(
+        {
+            ".gitlab-ci.yml": (
+                "default:\n"
+                "  before_script:\n"
+                "    - cd app\n"
+                "build:\n"
+                "  script:\n"
+                "    - python run.py\n"
+                "  after_script:\n"
+                '    - ""\n'
+                "    - python cleanup.py\n"
+                "    - cd app\n"
+                "    - python run.py\n"
+            ),
+            "app/run.py": "pass\n",
+            "cleanup.py": "pass\n",
+        }
+    )
+    assert not findings_for(run_scan(root), "TL203")
+
+
+def test_gitlab_missing_template_does_not_assume_root_cwd(make_repo, run_scan):
+    root = make_repo(
+        {
+            ".gitlab-ci.yml": (
+                "include: [external.yml]\n"
+                "unresolved:\n  extends: .external\n  script: python run.py\n"
+                "explicit:\n  extends: .external\n  before_script: []\n"
+                "  script: python run.py\n"
+            ),
+            "app/run.py": "pass\n",
+        }
+    )
+    (missing,) = findings_for(run_scan(root), "TL203")
+    assert missing.primary.line == 8
+
+
+def test_gitlab_expansion_limit_is_reported_as_scan_note(make_repo, run_scan, monkeypatch):
+    from truthlint.parsers import ci
+
+    monkeypatch.setattr(ci, "_GITLAB_MAX_SCRIPT_CHARS", 8)
+    root = make_repo({".gitlab-ci.yml": "job:\n  script: echo a-long-command\n"})
+    result = run_scan(root)
+    assert any(
+        note.path == ".gitlab-ci.yml" and "expansion limit" in note.message for note in result.notes
+    )
+
+
 def test_tl203_guarded_documented_command_is_unverified(make_repo, run_scan):
     root = make_repo(
         {

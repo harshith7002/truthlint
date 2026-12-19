@@ -1,12 +1,172 @@
 import pytest
 
 from truthlint.ignore import IgnoreMatcher, parse_rules
+from truthlint.parsers.ci import parse_gitlab_ci
 from truthlint.parsers.dockerfile import image_tag, parse_dockerfile
 from truthlint.parsers.makefile import parse_makefile
 from truthlint.parsers.markdown import parse_markdown, slugify
 from truthlint.parsers.python_meta import parse_requirement_string, parse_requirements_file
 from truthlint.parsers.shell import commands_from_block, split_commands
 from truthlint.parsers.source import analyze_js, analyze_python, js_package_name
+
+# ------------------------------------------------------------------ GitLab CI
+
+
+def test_gitlab_extends_keeps_source_lines_and_job_names():
+    cfg = parse_gitlab_ci(
+        """\
+default:
+  before_script: echo prepare
+.base:
+  image: python:3.11
+  script:
+    - echo build
+    # keep exact source lines
+    - |
+      echo test
+.child:
+  extends: .base
+  after_script: [echo finish, echo done]
+build:
+  extends: .child
+""",
+        ".gitlab-ci.yml",
+    )
+    assert [(s.job, s.run, s.run_line) for s in cfg.steps] == [
+        ("build", "echo prepare", 2),
+        ("build", "echo build", 6),
+        ("build", "echo test\n", 9),
+        ("build", "echo finish", 12),
+        ("build", "echo done", 12),
+    ]
+    assert [(r.raw, r.line) for r in cfg.runtime_claims] == [("3.11", 4)]
+
+
+def test_gitlab_overrides_replace_scripts_and_respect_inherit():
+    cfg = parse_gitlab_ci(
+        """\
+default:
+  before_script: echo prepare
+  after_script: echo cleanup
+.first:
+  script: echo first
+  before_script: echo setup
+.last:
+  script: echo last
+test:
+  extends: [.first, .last]
+  after_script: []
+lint:
+  extends: .first
+  before_script: null
+  script: echo local
+  inherit: {default: false}
+check:
+  inherit: {default: [after_script]}
+  script: echo check
+""",
+        ".gitlab-ci.yml",
+    )
+    assert [(s.job, s.run) for s in cfg.steps] == [
+        ("test", "echo setup"),
+        ("test", "echo last"),
+        ("lint", "echo local"),
+        ("check", "echo check"),
+        ("check", "echo cleanup"),
+    ]
+
+
+def test_gitlab_ignores_unused_templates_and_non_jobs():
+    cfg = parse_gitlab_ci(
+        "default: {before_script: echo setup}\n.unused: {script: echo skip}\n"
+        "variables: {script: unused}\nworkflow: {name: Example}\n",
+        ".gitlab-ci.yml",
+    )
+    assert cfg.steps == []
+
+
+def test_gitlab_cycle_and_missing_parent_keep_local_script():
+    cfg = parse_gitlab_ci(
+        ".a: {extends: .b}\n.b: {extends: .a}\ntest:\n"
+        "  extends: [.a, .external]\n  script: echo here\n",
+        ".gitlab-ci.yml",
+    )
+    assert [(s.job, s.run) for s in cfg.steps] == [("test", "echo here")]
+
+
+def test_gitlab_unresolved_parents_do_not_imply_default_scripts():
+    cfg = parse_gitlab_ci(
+        "default:\n  before_script: echo default\n"
+        ".a:\n  extends: .b\n  script: echo a\n"
+        ".b:\n  extends: .a\n  script: echo b\n"
+        "cycle:\n  extends: .a\n  script: echo cycle\n"
+        "external:\n  extends: .from-include\n  script: echo external\n"
+        "regular:\n  script: echo regular\n",
+        ".gitlab-ci.yml",
+    )
+    assert [(s.job, s.run) for s in cfg.steps] == [
+        ("cycle", "echo cycle"),
+        ("external", "echo external"),
+        ("regular", "echo default"),
+        ("regular", "echo regular"),
+    ]
+
+
+def test_gitlab_nested_script_aliases_keep_original_lines():
+    cfg = parse_gitlab_ci(
+        ".template:\n"
+        "  script: &commands\n"
+        "    - echo first\n"
+        "    # comment\n"
+        "    - |\n"
+        "      echo second\n"
+        ".parent:\n"
+        "  script:\n"
+        "    - *commands\n"
+        "    - echo third\n"
+        "job:\n"
+        "  extends: .parent\n",
+        ".gitlab-ci.yml",
+    )
+    assert [(s.job, s.run, s.run_line) for s in cfg.steps] == [
+        ("job", "echo first", 3),
+        ("job", "echo second\n", 6),
+        ("job", "echo third", 10),
+    ]
+
+
+def test_gitlab_inheritance_depth_limit():
+    templates = ".parent0:\n  script: echo inherited\n"
+    templates += "".join(f".parent{i}:\n  extends: .parent{i - 1}\n" for i in range(1, 12))
+    cfg = parse_gitlab_ci(
+        templates + "valid:\n  extends: .parent10\n" + "too-deep:\n  extends: .parent11\n",
+        ".gitlab-ci.yml",
+    )
+    assert [(s.job, s.run) for s in cfg.steps] == [("valid", "echo inherited")]
+
+
+def test_gitlab_expansion_budget_limits_aliased_jobs(monkeypatch):
+    from truthlint.parsers import ci
+
+    monkeypatch.setattr(ci, "_GITLAB_MAX_ITEMS", 12, raising=False)
+    text = ".template:\n  script: [echo first, echo second, echo third]\n"
+    text += "".join(f"job{i}:\n  extends: .template\n" for i in range(20))
+    cfg = parse_gitlab_ci(text, ".gitlab-ci.yml")
+    assert len(cfg.steps) < 12
+    assert cfg.error and "expansion limit" in cfg.error
+
+
+def test_gitlab_expansion_budget_limits_repeated_command_text(monkeypatch):
+    from truthlint.parsers import ci
+
+    monkeypatch.setattr(ci, "_GITLAB_MAX_SCRIPT_CHARS", 20, raising=False)
+    cfg = parse_gitlab_ci(
+        ".template:\n  script: echo a-very-long-command\njob:\n  extends: .template\n",
+        ".gitlab-ci.yml",
+    )
+    assert cfg.steps == []
+    assert cfg.error and "expansion limit" in cfg.error
+
 
 # ------------------------------------------------------------------ ignore
 
